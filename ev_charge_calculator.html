@@ -1,0 +1,861 @@
+<!DOCTYPE html>
+<html lang="ru" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="theme-color" content="#090d16">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="mobile-web-app-capable" content="yes">
+    <title>EV Charge • Калькулятор зарядки</title>
+
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Google Fonts: Inter & JetBrains Mono для цифр -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'monospace'],
+                    },
+                    colors: {
+                        oled: '#070a11',
+                        card: '#111623',
+                        cardHover: '#171e2f',
+                        accentCyan: '#00f0ff',
+                        accentEmerald: '#10b981',
+                        accentBlue: '#3b82f6',
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        /* Кастомная стильная полоса прокрутки и ползунки */
+        body {
+            background-color: #05070c;
+            color: #f8fafc;
+            -webkit-tap-highlight-color: transparent;
+            user-select: none;
+        }
+
+        /* Убираем стрелки у числовых инпутов */
+        input[type=number]::-webkit-inner-spin-button, 
+        input[type=number]::-webkit-outer-spin-button { 
+            -webkit-appearance: none; 
+            margin: 0; 
+        }
+        input[type=number] {
+            -moz-appearance: textfield;
+        }
+
+        /* Кастомный Range Slider в стиле Zeekr UI */
+        input[type="range"] {
+            -webkit-appearance: none;
+            appearance: none;
+            background: transparent;
+            cursor: pointer;
+        }
+
+        /* Дорожка слайдера */
+        input[type="range"]::-webkit-slider-runnable-track {
+            height: 10px;
+            border-radius: 999px;
+            background: #1e293b;
+        }
+
+        /* Ползунок для текущего заряда (изумрудный) */
+        #currentSlider::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            margin-top: -7px;
+            background-color: #10b981;
+            height: 24px;
+            width: 24px;
+            border-radius: 50%;
+            border: 3px solid #070a11;
+            box-shadow: 0 0 12px rgba(16, 185, 129, 0.7);
+            transition: transform 0.15s ease;
+        }
+        #currentSlider:active::-webkit-slider-thumb {
+            transform: scale(1.18);
+        }
+
+        /* Ползунок для целевого заряда (неоново-голубой) */
+        #targetSlider::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            margin-top: -7px;
+            background-color: #00f0ff;
+            height: 24px;
+            width: 24px;
+            border-radius: 50%;
+            border: 3px solid #070a11;
+            box-shadow: 0 0 14px rgba(0, 240, 255, 0.8);
+            transition: transform 0.15s ease;
+        }
+        #targetSlider:active::-webkit-slider-thumb {
+            transform: scale(1.18);
+        }
+
+        /* Анимация энергетического потока на шкале батареи */
+        @keyframes pulseFlow {
+            0%, 100% { opacity: 0.85; }
+            50% { opacity: 1; filter: brightness(1.15); }
+        }
+        .energy-added-bar {
+            animation: pulseFlow 2.5s infinite ease-in-out;
+        }
+
+        /* Плавное появление модальных окон / уведомлений */
+        .toast-enter {
+            transform: translateY(0);
+            opacity: 1;
+        }
+        .toast-exit {
+            transform: translateY(20px);
+            opacity: 0;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex justify-center bg-[#030508] antialiased">
+
+    <!-- Контейнер мобильного приложения (max-w-[480px] на десктопе, 100% на смартфоне) -->
+    <div class="w-full max-w-[480px] min-h-screen bg-oled flex flex-col justify-between relative shadow-2xl shadow-cyan-950/20 border-x border-slate-800/40 pb-8">
+        
+        <!-- Всплывающее уведомление (вместо alert) -->
+        <div id="toast" class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 pointer-events-none transition-all duration-300 toast-exit">
+            <div class="bg-slate-800/95 backdrop-blur-md border border-cyan-500/40 text-white px-4 py-2.5 rounded-2xl shadow-xl flex items-center gap-2.5 text-sm font-medium">
+                <span class="w-2 h-2 rounded-full bg-accentCyan animate-ping"></span>
+                <span id="toastText">Сохранено</span>
+            </div>
+        </div>
+
+        <!-- Основной контент -->
+        <main class="p-4 sm:p-5 space-y-4">
+
+            <!-- 1. ВЕРХНЯЯ ПАНЕЛЬ / НАСТРОЙКИ АВТО -->
+            <header class="bg-card rounded-3xl p-4 border border-slate-800/80 shadow-lg">
+                <div class="flex items-center justify-between">
+                    <div class="flex items-center gap-3">
+                        <div class="w-10 h-10 rounded-2xl bg-gradient-to-br from-cyan-500/20 to-blue-600/20 border border-cyan-500/30 flex items-center justify-center text-accentCyan">
+                            <!-- Иконка молнии / электрокара -->
+                            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z"/>
+                            </svg>
+                        </div>
+                        <div>
+                            <h1 class="text-base font-bold tracking-tight text-white leading-tight">EV Charge Pro</h1>
+                            <p class="text-xs text-slate-400 flex items-center gap-1.5 mt-0.5">
+                                <span>Батарея: <strong id="headerCapacityDisplay" class="text-slate-200 font-mono">52</strong> кВт·ч</span>
+                                <span>•</span>
+                                <span>КПД: <strong id="headerEfficiencyDisplay" class="text-accentCyan font-mono">92%</strong></span>
+                            </p>
+                        </div>
+                    </div>
+
+                    <!-- Кнопка открытия настроек авто -->
+                    <button id="toggleSettingsBtn" type="button" class="p-2.5 rounded-2xl bg-slate-800/70 hover:bg-slate-700/80 active:scale-95 text-slate-300 border border-slate-700/60 transition" aria-label="Настройки батареи">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/>
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
+                        </svg>
+                    </button>
+                </div>
+
+                <!-- Скрываемая панель настроек авто -->
+                <div id="settingsPanel" class="hidden mt-4 pt-4 border-t border-slate-800 space-y-3.5">
+                    <div class="grid grid-cols-2 gap-3">
+                        <div>
+                            <label class="block text-xs text-slate-400 mb-1.5">Ёмкость батареи (кВт·ч)</label>
+                            <input type="number" id="batteryCapacityInput" step="0.5" min="10" max="200" value="52"
+                                class="w-full bg-slate-900/90 border border-slate-700 rounded-xl px-3 py-2.5 text-white font-mono text-base font-bold focus:outline-none focus:border-accentCyan transition">
+                        </div>
+                        <div>
+                            <label class="block text-xs text-slate-400 mb-1.5">КПД зарядки (%)</label>
+                            <div class="flex items-center gap-1.5">
+                                <input type="number" id="efficiencyInput" step="1" min="70" max="100" value="92"
+                                    class="w-full bg-slate-900/90 border border-slate-700 rounded-xl px-3 py-2.5 text-white font-mono text-base font-bold focus:outline-none focus:border-accentCyan transition">
+                                <button type="button" id="toggle100EfficiencyBtn" class="px-2.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-300 border border-slate-700 shrink-0" title="Переключить 92% / 100%">
+                                    100%
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                    <p class="text-[11px] text-slate-500 leading-relaxed">
+                        При зарядке ~8% энергии уходит на охлаждение/подогрев батареи и работу инвертора (КПД 92%). Вы можете выставить 100% для чистого расчёта.
+                    </p>
+                </div>
+            </header>
+
+            <!-- 5. ГЛАВНЫЙ БЛОК РЕЗУЛЬТАТА (Всегда на виду сверху как приборная панель) -->
+            <section class="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#121a2c] via-[#0e1525] to-[#0a0f1c] p-5 border border-cyan-500/30 shadow-xl shadow-cyan-950/30">
+                <!-- Декоративное свечение -->
+                <div class="absolute -top-16 -right-16 w-40 h-40 bg-cyan-500/15 rounded-full blur-3xl pointer-events-none"></div>
+                <div class="absolute -bottom-16 -left-16 w-40 h-40 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none"></div>
+
+                <div class="flex items-start justify-between mb-1">
+                    <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">Итого к оплате</span>
+                    <span id="deltaPercentBadge" class="px-2.5 py-0.5 rounded-full text-xs font-mono font-bold bg-cyan-500/15 text-accentCyan border border-cyan-500/30">
+                        +60%
+                    </span>
+                </div>
+
+                <!-- Крупная сумма в сомах -->
+                <div class="flex items-baseline gap-2 my-1">
+                    <span id="totalCostDisplay" class="text-4xl sm:text-5xl font-extrabold font-mono tracking-tight text-white">
+                        642
+                    </span>
+                    <span class="text-xl font-bold text-accentCyan">сом</span>
+                </div>
+
+                <!-- Визуальный индикатор батареи (прогресс-бар) -->
+                <div class="mt-4 mb-4">
+                    <div class="flex justify-between text-[11px] font-mono text-slate-400 mb-1.5">
+                        <span class="flex items-center gap-1.5">
+                            <span class="w-2 h-2 rounded-full bg-accentEmerald"></span>
+                            Сейчас: <strong id="barCurrentLabel" class="text-slate-200">20%</strong>
+                        </span>
+                        <span class="flex items-center gap-1.5">
+                            <span class="w-2 h-2 rounded-full bg-accentCyan"></span>
+                            Цель: <strong id="barTargetLabel" class="text-accentCyan">80%</strong>
+                        </span>
+                    </div>
+
+                    <!-- Контейнер шкалы батареи с "пипкой" справа -->
+                    <div class="flex items-center gap-1">
+                        <div class="w-full h-6 bg-slate-900/95 rounded-xl p-1 border border-slate-700/80 flex overflow-hidden relative">
+                            <!-- Текущий заряд (изумрудный) -->
+                            <div id="barCurrentFill" style="width: 20%" class="h-full bg-gradient-to-r from-emerald-600 to-accentEmerald rounded-l-lg transition-all duration-200"></div>
+                            <!-- Добавляемый заряд (неоново-синий/голубой) -->
+                            <div id="barAddedFill" style="width: 60%" class="h-full bg-gradient-to-r from-blue-500 to-accentCyan energy-added-bar transition-all duration-200 border-l border-slate-950/50"></div>
+                        </div>
+                        <div class="w-1.5 h-3 bg-slate-600 rounded-r-sm shrink-0"></div>
+                    </div>
+                </div>
+
+                <!-- Метрики: Энергия и Время -->
+                <div class="grid grid-cols-2 gap-2.5 pt-3 border-t border-slate-800/80">
+                    <div class="bg-slate-900/60 rounded-2xl p-3 border border-slate-800/60">
+                        <div class="text-[11px] text-slate-400 mb-0.5">Зальётся (с КПД)</div>
+                        <div class="text-base font-bold font-mono text-white">
+                            <span id="energyWithLossDisplay">33.9</span> <span class="text-xs font-normal text-slate-400">кВт·ч</span>
+                        </div>
+                        <div class="text-[11px] text-slate-500 font-mono mt-0.5">
+                            чистыми: <span id="energyNetDisplay">31.2</span> кВт·ч
+                        </div>
+                    </div>
+
+                    <div class="bg-slate-900/60 rounded-2xl p-3 border border-slate-800/60">
+                        <div class="text-[11px] text-slate-400 mb-0.5">Время зарядки</div>
+                        <div id="chargeTimeDisplay" class="text-base font-bold font-mono text-accentCyan">
+                            ~ 34 мин
+                        </div>
+                        <div class="text-[11px] text-slate-500 font-mono mt-0.5">
+                            при <span id="selectedPowerLabel">60</span> кВт
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- 2. ВВОД УРОВНЯ ЗАРЯДА (%) -->
+            <section class="bg-card rounded-3xl p-4 sm:p-5 border border-slate-800/80 space-y-5">
+                
+                <!-- Текущий заряд -->
+                <div>
+                    <div class="flex items-center justify-between mb-2">
+                        <label for="currentInput" class="text-sm font-semibold text-slate-200 flex items-center gap-2">
+                            <span class="w-2.5 h-2.5 rounded-full bg-accentEmerald"></span>
+                            Текущий заряд
+                        </label>
+                        <div class="flex items-center bg-slate-900 border border-slate-700/90 rounded-xl px-3 py-1.5 focus-within:border-accentEmerald transition">
+                            <input type="number" id="currentInput" min="0" max="99" value="20"
+                                class="w-12 bg-transparent text-right font-mono text-xl font-bold text-accentEmerald focus:outline-none">
+                            <span class="text-slate-400 font-mono text-sm ml-1">%</span>
+                        </div>
+                    </div>
+                    <input type="range" id="currentSlider" min="0" max="99" value="20" class="w-full py-2">
+                </div>
+
+                <!-- Нужный уровень заряда -->
+                <div class="pt-2 border-t border-slate-800/70">
+                    <div class="flex items-center justify-between mb-2">
+                        <label for="targetInput" class="text-sm font-semibold text-slate-200 flex items-center gap-2">
+                            <span class="w-2.5 h-2.5 rounded-full bg-accentCyan"></span>
+                            Нужный уровень
+                        </label>
+                        <div class="flex items-center bg-slate-900 border border-slate-700/90 rounded-xl px-3 py-1.5 focus-within:border-accentCyan transition">
+                            <input type="number" id="targetInput" min="1" max="100" value="80"
+                                class="w-12 bg-transparent text-right font-mono text-xl font-bold text-accentCyan focus:outline-none">
+                            <span class="text-slate-400 font-mono text-sm ml-1">%</span>
+                        </div>
+                    </div>
+                    <input type="range" id="targetSlider" min="1" max="100" value="80" class="w-full py-2">
+
+                    <!-- Быстрые кнопки-чипсы для целевого уровня -->
+                    <div class="grid grid-cols-3 gap-2 mt-2.5">
+                        <button type="button" data-target="80" class="target-chip py-2.5 rounded-xl text-xs font-mono font-bold bg-cyan-500/20 text-accentCyan border border-cyan-500/40 active:scale-95 transition">
+                            до 80%
+                        </button>
+                        <button type="button" data-target="90" class="target-chip py-2.5 rounded-xl text-xs font-mono font-bold bg-slate-800/80 text-slate-300 border border-slate-700/70 hover:bg-slate-700 active:scale-95 transition">
+                            до 90%
+                        </button>
+                        <button type="button" data-target="100" class="target-chip py-2.5 rounded-xl text-xs font-mono font-bold bg-slate-800/80 text-slate-300 border border-slate-700/70 hover:bg-slate-700 active:scale-95 transition">
+                            до 100%
+                        </button>
+                    </div>
+                </div>
+            </section>
+
+            <!-- 3. ВЫБОР ТАРИФА (СОМ) -->
+            <section class="bg-card rounded-3xl p-4 sm:p-5 border border-slate-800/80 space-y-3.5">
+                <div class="flex items-center justify-between">
+                    <h2 class="text-sm font-semibold text-slate-200">Тариф за 1 кВт·ч</h2>
+                    <span class="text-xs text-slate-400">Валюта: <strong class="text-slate-200">KGS (сом)</strong></span>
+                </div>
+
+                <!-- Сетка пресетов тарифов -->
+                <div class="grid grid-cols-2 gap-2.5" id="tariffPresetsContainer">
+                    <button type="button" data-tariff-id="home" data-price="2.5" class="tariff-btn text-left p-3 rounded-2xl border bg-slate-900/80 border-slate-800 hover:border-slate-600 transition active:scale-[0.98]">
+                        <div class="text-xs text-slate-400 font-medium">Дом (розетка)</div>
+                        <div class="text-base font-bold font-mono text-white mt-0.5"><span class="preset-price">2.5</span> <span class="text-xs font-normal text-slate-400">сом</span></div>
+                    </button>
+
+                    <button type="button" data-tariff-id="ac" data-price="14" class="tariff-btn text-left p-3 rounded-2xl border bg-slate-900/80 border-slate-800 hover:border-slate-600 transition active:scale-[0.98]">
+                        <div class="text-xs text-slate-400 font-medium">Медленная AC</div>
+                        <div class="text-base font-bold font-mono text-white mt-0.5"><span class="preset-price">14</span> <span class="text-xs font-normal text-slate-400">сом</span></div>
+                    </button>
+
+                    <button type="button" data-tariff-id="dc" data-price="19" class="tariff-btn text-left p-3 rounded-2xl border bg-cyan-500/15 border-accentCyan/60 transition active:scale-[0.98]">
+                        <div class="text-xs text-accentCyan font-medium">Быстрая DC</div>
+                        <div class="text-base font-bold font-mono text-white mt-0.5"><span class="preset-price">19</span> <span class="text-xs font-normal text-slate-300">сом</span></div>
+                    </button>
+
+                    <!-- Свой тариф / Редактирование выбранного -->
+                    <div id="customTariffBox" class="p-2.5 rounded-2xl border bg-slate-900/90 border-slate-700/80 flex flex-col justify-center focus-within:border-accentCyan transition">
+                        <label for="tariffInput" class="text-[11px] text-slate-400 font-medium mb-0.5">Свой / изменить</label>
+                        <div class="flex items-baseline gap-1">
+                            <input type="number" id="tariffInput" step="0.01" min="0" value="19"
+                                class="w-full bg-transparent font-mono text-base font-bold text-accentCyan focus:outline-none">
+                            <span class="text-xs text-slate-400 shrink-0">сом</span>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- 4. МОЩНОСТЬ СТАНЦИИ (ДЛЯ РАСЧЁТА ВРЕМЕНИ) -->
+            <section class="bg-card rounded-3xl p-4 sm:p-5 border border-slate-800/80 space-y-3">
+                <div class="flex items-center justify-between">
+                    <h2 class="text-sm font-semibold text-slate-200">Мощность станции (кВт)</h2>
+                    <div class="flex items-center bg-slate-900 border border-slate-700/80 rounded-xl px-2.5 py-1 focus-within:border-accentCyan">
+                        <input type="number" id="powerInput" step="0.5" min="1" max="500" value="60"
+                            class="w-12 bg-transparent text-right font-mono text-sm font-bold text-white focus:outline-none">
+                        <span class="text-xs text-slate-400 ml-1">кВт</span>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-4 gap-2">
+                    <button type="button" data-power="3.5" class="power-chip py-2.5 px-1 rounded-xl text-center border bg-slate-900/80 border-slate-800 text-slate-300 hover:bg-slate-800 active:scale-95 transition">
+                        <div class="text-xs font-mono font-bold">3.5</div>
+                        <div class="text-[10px] text-slate-500">Розетка</div>
+                    </button>
+                    <button type="button" data-power="7" class="power-chip py-2.5 px-1 rounded-xl text-center border bg-slate-900/80 border-slate-800 text-slate-300 hover:bg-slate-800 active:scale-95 transition">
+                        <div class="text-xs font-mono font-bold">7 кВт</div>
+                        <div class="text-[10px] text-slate-500">AC</div>
+                    </button>
+                    <button type="button" data-power="60" class="power-chip py-2.5 px-1 rounded-xl text-center border bg-cyan-500/15 border-accentCyan/60 text-accentCyan active:scale-95 transition">
+                        <div class="text-xs font-mono font-bold">60 кВт</div>
+                        <div class="text-[10px] text-cyan-300/70">DC</div>
+                    </button>
+                    <button type="button" data-power="120" class="power-chip py-2.5 px-1 rounded-xl text-center border bg-slate-900/80 border-slate-800 text-slate-300 hover:bg-slate-800 active:scale-95 transition">
+                        <div class="text-xs font-mono font-bold">120+</div>
+                        <div class="text-[10px] text-slate-500">Ультра</div>
+                    </button>
+                </div>
+            </section>
+
+            <!-- 6. КНОПКА СОХРАНЕНИЯ В ИСТОРИЮ -->
+            <button type="button" id="saveHistoryBtn"
+                class="w-full py-4 rounded-2xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-slate-950 font-bold text-base shadow-lg shadow-cyan-500/25 active:scale-[0.98] transition flex items-center justify-center gap-2">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/>
+                </svg>
+                Записать зарядку в историю
+            </button>
+
+            <!-- БЛОК ИСТОРИИ ЗАРЯДОК -->
+            <section class="bg-card rounded-3xl p-4 sm:p-5 border border-slate-800/80 space-y-3">
+                <div class="flex items-center justify-between">
+                    <div>
+                        <h2 class="text-sm font-semibold text-slate-200">История зарядок</h2>
+                        <p id="historySummary" class="text-xs text-slate-400 mt-0.5">Пока нет сохранённых записей</p>
+                    </div>
+                    <button type="button" id="clearHistoryBtn" class="hidden text-xs text-rose-400 hover:text-rose-300 px-2.5 py-1.5 rounded-xl bg-rose-500/10 border border-rose-500/20 transition">
+                        Очистить
+                    </button>
+                </div>
+
+                <div id="historyList" class="space-y-2.5 max-h-80 overflow-y-auto pr-1">
+                    <!-- Записи рендерятся через JS -->
+                </div>
+            </section>
+
+        </main>
+    </div>
+
+    <script>
+        /**
+         * Состояние приложения и ключи localStorage
+         */
+        const STORAGE_KEY = 'ev_charge_calc_v1';
+
+        const defaultState = {
+            capacity: 52,           // Ёмкость батареи в кВт·ч
+            efficiency: 92,         // КПД зарядки в %
+            currentPct: 20,         // Текущий заряд %
+            targetPct: 80,          // Целевой заряд %
+            activeTariffId: 'dc',   // Выбранный пресет тарифа
+            tariffs: {
+                home: 2.5,
+                ac: 14,
+                dc: 19
+            },
+            pricePerKwh: 19,        // Текущая цена за 1 кВт·ч
+            stationPower: 60,       // Мощность станции в кВт
+            history: []             // Список сохранённых зарядок
+        };
+
+        let state = loadState();
+
+        // Загрузка состояния из localStorage с защитой от ошибок
+        function loadState() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY);
+                if (!raw) return { ...defaultState };
+                const parsed = JSON.parse(raw);
+                return {
+                    ...defaultState,
+                    ...parsed,
+                    tariffs: { ...defaultState.tariffs, ...(parsed.tariffs || {}) },
+                    history: Array.isArray(parsed.history) ? parsed.history : []
+                };
+            } catch (e) {
+                console.error('Ошибка чтения localStorage:', e);
+                return { ...defaultState };
+            }
+        }
+
+        // Сохранение состояния в localStorage
+        function saveState() {
+            try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+            } catch (e) {
+                console.error('Ошибка записи в localStorage:', e);
+            }
+        }
+
+        // DOM-элементы
+        const els = {
+            toggleSettingsBtn: document.getElementById('toggleSettingsBtn'),
+            settingsPanel: document.getElementById('settingsPanel'),
+            headerCapacityDisplay: document.getElementById('headerCapacityDisplay'),
+            headerEfficiencyDisplay: document.getElementById('headerEfficiencyDisplay'),
+            batteryCapacityInput: document.getElementById('batteryCapacityInput'),
+            efficiencyInput: document.getElementById('efficiencyInput'),
+            toggle100EfficiencyBtn: document.getElementById('toggle100EfficiencyBtn'),
+
+            totalCostDisplay: document.getElementById('totalCostDisplay'),
+            deltaPercentBadge: document.getElementById('deltaPercentBadge'),
+            barCurrentLabel: document.getElementById('barCurrentLabel'),
+            barTargetLabel: document.getElementById('barTargetLabel'),
+            barCurrentFill: document.getElementById('barCurrentFill'),
+            barAddedFill: document.getElementById('barAddedFill'),
+            energyWithLossDisplay: document.getElementById('energyWithLossDisplay'),
+            energyNetDisplay: document.getElementById('energyNetDisplay'),
+            chargeTimeDisplay: document.getElementById('chargeTimeDisplay'),
+            selectedPowerLabel: document.getElementById('selectedPowerLabel'),
+
+            currentInput: document.getElementById('currentInput'),
+            currentSlider: document.getElementById('currentSlider'),
+            targetInput: document.getElementById('targetInput'),
+            targetSlider: document.getElementById('targetSlider'),
+            targetChips: document.querySelectorAll('.target-chip'),
+
+            tariffBtns: document.querySelectorAll('.tariff-btn'),
+            tariffInput: document.getElementById('tariffInput'),
+
+            powerInput: document.getElementById('powerInput'),
+            powerChips: document.querySelectorAll('.power-chip'),
+
+            saveHistoryBtn: document.getElementById('saveHistoryBtn'),
+            clearHistoryBtn: document.getElementById('clearHistoryBtn'),
+            historySummary: document.getElementById('historySummary'),
+            historyList: document.getElementById('historyList'),
+
+            toast: document.getElementById('toast'),
+            toastText: document.getElementById('toastText')
+        };
+
+        let toastTimer = null;
+        function showToast(message) {
+            els.toastText.textContent = message;
+            els.toast.classList.remove('toast-exit');
+            els.toast.classList.add('toast-enter');
+            clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => {
+                els.toast.classList.remove('toast-enter');
+                els.toast.classList.add('toast-exit');
+            }, 2200);
+        }
+
+        /**
+         * Главная функция пересчёта и обновления UI
+         */
+        function recalculateAndRender() {
+            // Валидация границ
+            const capacity = Math.max(1, Number(state.capacity) || 52);
+            const efficiency = Math.min(100, Math.max(50, Number(state.efficiency) || 92));
+            const current = Math.min(99, Math.max(0, Number(state.currentPct) || 0));
+            const target = Math.min(100, Math.max(current, Number(state.targetPct) || 0));
+            const price = Math.max(0, Number(state.pricePerKwh) || 0);
+            const power = Math.max(0.5, Number(state.stationPower) || 7);
+
+            // Расчёт энергии
+            const deltaPct = Math.max(0, target - current);
+            const netKwh = (deltaPct / 100) * capacity;
+            const grossKwh = netKwh / (efficiency / 100);
+            const totalCost = grossKwh * price;
+
+            // Расчёт времени (часы -> часы и минуты)
+            const totalHours = grossKwh / power;
+            const totalMinutes = Math.round(totalHours * 60);
+            const hours = Math.floor(totalMinutes / 60);
+            const minutes = totalMinutes % 60;
+
+            let timeFormatted = '0 мин';
+            if (deltaPct > 0) {
+                if (hours > 0 && minutes > 0) {
+                    timeFormatted = `~ ${hours} ч ${minutes} мин`;
+                } else if (hours > 0) {
+                    timeFormatted = `~ ${hours} ч`;
+                } else {
+                    timeFormatted = `~ ${Math.max(1, minutes)} мин`;
+                }
+            }
+
+            // Обновляем шапку
+            els.headerCapacityDisplay.textContent = capacity;
+            els.headerEfficiencyDisplay.textContent = `${efficiency}%`;
+            els.toggle100EfficiencyBtn.textContent = efficiency === 100 ? '92%' : '100%';
+
+            // Обновляем главную карточку
+            els.totalCostDisplay.textContent = totalCost >= 100 
+                ? Math.round(totalCost).toLocaleString('ru-RU') 
+                : totalCost.toFixed(1);
+            els.deltaPercentBadge.textContent = `+${deltaPct}%`;
+
+            // Обновляем шкалу батареи
+            els.barCurrentLabel.textContent = `${current}%`;
+            els.barTargetLabel.textContent = `${target}%`;
+            els.barCurrentFill.style.width = `${current}%`;
+            els.barAddedFill.style.width = `${deltaPct}%`;
+
+            // Энергия и время
+            els.energyWithLossDisplay.textContent = grossKwh.toFixed(1);
+            els.energyNetDisplay.textContent = netKwh.toFixed(1);
+            els.chargeTimeDisplay.textContent = timeFormatted;
+            els.selectedPowerLabel.textContent = power;
+
+            // Синхронизируем инпуты и ползунки
+            els.currentInput.value = current;
+            els.currentSlider.value = current;
+            els.targetInput.value = target;
+            els.targetSlider.value = target;
+
+            // Подсветка чипсов целевого процента
+            els.targetChips.forEach(chip => {
+                const val = Number(chip.dataset.target);
+                if (val === target) {
+                    chip.className = 'target-chip py-2.5 rounded-xl text-xs font-mono font-bold bg-cyan-500/20 text-accentCyan border border-cyan-500/50 active:scale-95 transition';
+                } else {
+                    chip.className = 'target-chip py-2.5 rounded-xl text-xs font-mono font-bold bg-slate-800/80 text-slate-300 border border-slate-700/70 hover:bg-slate-700 active:scale-95 transition';
+                }
+            });
+
+            // Подсветка кнопок тарифов и обновление цен на карточках
+            els.tariffBtns.forEach(btn => {
+                const id = btn.dataset.tariffId;
+                const priceSpan = btn.querySelector('.preset-price');
+                if (priceSpan && state.tariffs[id] !== undefined) {
+                    priceSpan.textContent = state.tariffs[id];
+                }
+
+                if (id === state.activeTariffId) {
+                    btn.className = 'tariff-btn text-left p-3 rounded-2xl border bg-cyan-500/15 border-accentCyan/60 transition active:scale-[0.98]';
+                    btn.querySelector('div:first-child').className = 'text-xs text-accentCyan font-medium';
+                } else {
+                    btn.className = 'tariff-btn text-left p-3 rounded-2xl border bg-slate-900/80 border-slate-800 hover:border-slate-600 transition active:scale-[0.98]';
+                    btn.querySelector('div:first-child').className = 'text-xs text-slate-400 font-medium';
+                }
+            });
+
+            // Подсветка чипсов мощности
+            els.powerChips.forEach(chip => {
+                const pVal = Number(chip.dataset.power);
+                if (pVal === power) {
+                    chip.className = 'power-chip py-2.5 px-1 rounded-xl text-center border bg-cyan-500/15 border-accentCyan/60 text-accentCyan active:scale-95 transition';
+                    chip.querySelector('div:last-child').className = 'text-[10px] text-cyan-300/80';
+                } else {
+                    chip.className = 'power-chip py-2.5 px-1 rounded-xl text-center border bg-slate-900/80 border-slate-800 text-slate-300 hover:bg-slate-800 active:scale-95 transition';
+                    chip.querySelector('div:last-child').className = 'text-[10px] text-slate-500';
+                }
+            });
+
+            saveState();
+        }
+
+        /**
+         * Рендер списка истории зарядок
+         */
+        function renderHistory() {
+            const list = state.history;
+            els.historyList.innerHTML = '';
+
+            if (list.length === 0) {
+                els.historySummary.textContent = 'Пока нет сохранённых записей';
+                els.clearHistoryBtn.classList.add('hidden');
+                return;
+            }
+
+            els.clearHistoryBtn.classList.remove('hidden');
+
+            // Подсчёт общих трат и кВт·ч за всё время
+            const totalSpent = list.reduce((sum, item) => sum + item.cost, 0);
+            const totalKwh = list.reduce((sum, item) => sum + item.kwh, 0);
+            els.historySummary.innerHTML = `Всего: <strong class="text-slate-200 font-mono">${totalKwh.toFixed(1)} кВт·ч</strong> на <strong class="text-accentCyan font-mono">${Math.round(totalSpent).toLocaleString('ru-RU')} сом</strong>`;
+
+            list.forEach(item => {
+                const card = document.createElement('div');
+                card.className = 'bg-slate-900/80 border border-slate-800/90 rounded-2xl p-3 flex items-center justify-between gap-3';
+                card.innerHTML = `
+                    <div class="min-w-0">
+                        <div class="flex items-center gap-2">
+                            <span class="text-xs font-mono font-bold text-white">${item.from}% → ${item.to}%</span>
+                            <span class="text-[11px] px-2 py-0.5 rounded-md bg-slate-800 text-slate-300 font-mono">+${item.kwh.toFixed(1)} кВт·ч</span>
+                        </div>
+                        <div class="text-[11px] text-slate-500 mt-1 flex items-center gap-2">
+                            <span>${item.date}</span>
+                            <span>•</span>
+                            <span>${item.tariff} сом/кВт</span>
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-2.5 shrink-0">
+                        <div class="text-right">
+                            <div class="text-sm font-bold font-mono text-accentCyan">${Math.round(item.cost)} сом</div>
+                        </div>
+                        <button type="button" data-delete-id="${item.id}" class="delete-history-btn p-2 rounded-xl text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition" aria-label="Удалить запись">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>
+                            </svg>
+                        </button>
+                    </div>
+                `;
+                els.historyList.appendChild(card);
+            });
+        }
+
+        // --- ОБРАБОТЧИКИ СОБЫТИЙ ---
+
+        // Открытие / закрытие настроек авто
+        els.toggleSettingsBtn.addEventListener('click', () => {
+            els.settingsPanel.classList.toggle('hidden');
+        });
+
+        // Изменение ёмкости батареи
+        els.batteryCapacityInput.value = state.capacity;
+        els.batteryCapacityInput.addEventListener('input', (e) => {
+            const val = parseFloat(e.target.value);
+            if (!isNaN(val) && val > 0) {
+                state.capacity = val;
+                recalculateAndRender();
+            }
+        });
+
+        // Изменение КПД
+        els.efficiencyInput.value = state.efficiency;
+        els.efficiencyInput.addEventListener('input', (e) => {
+            const val = parseFloat(e.target.value);
+            if (!isNaN(val) && val >= 50 && val <= 100) {
+                state.efficiency = val;
+                recalculateAndRender();
+            }
+        });
+
+        // Быстрая кнопка 100% / 92% КПД
+        els.toggle100EfficiencyBtn.addEventListener('click', () => {
+            state.efficiency = state.efficiency === 100 ? 92 : 100;
+            els.efficiencyInput.value = state.efficiency;
+            recalculateAndRender();
+            showToast(`КПД зарядки: ${state.efficiency}%`);
+        });
+
+        // Обновление текущего заряда (автоматически подтягивает целевой, если текущий стал больше)
+        function updateCurrentPct(val) {
+            const num = Math.min(99, Math.max(0, Math.round(Number(val) || 0)));
+            state.currentPct = num;
+            if (state.targetPct <= num) {
+                state.targetPct = Math.min(100, num + 5);
+            }
+            recalculateAndRender();
+        }
+
+        els.currentSlider.addEventListener('input', (e) => updateCurrentPct(e.target.value));
+        els.currentInput.addEventListener('change', (e) => updateCurrentPct(e.target.value));
+
+        // Обновление целевого заряда
+        function updateTargetPct(val) {
+            let num = Math.min(100, Math.max(1, Math.round(Number(val) || 0)));
+            if (num < state.currentPct) {
+                num = state.currentPct;
+            }
+            state.targetPct = num;
+            recalculateAndRender();
+        }
+
+        els.targetSlider.addEventListener('input', (e) => updateTargetPct(e.target.value));
+        els.targetInput.addEventListener('change', (e) => updateTargetPct(e.target.value));
+
+        // Быстрые чипсы "80%", "90%", "100%"
+        els.targetChips.forEach(chip => {
+            chip.addEventListener('click', () => {
+                const targetVal = Number(chip.dataset.target);
+                if (targetVal < state.currentPct) {
+                    state.currentPct = Math.max(0, targetVal - 10);
+                }
+                state.targetPct = targetVal;
+                recalculateAndRender();
+            });
+        });
+
+        // Выбор пресета тарифа
+        els.tariffBtns.forEach(btn => {
+            btn.addEventListener('click', () => {
+                const id = btn.dataset.tariffId;
+                state.activeTariffId = id;
+                state.pricePerKwh = state.tariffs[id];
+                els.tariffInput.value = state.pricePerKwh;
+                recalculateAndRender();
+            });
+        });
+
+        // Ручной ввод тарифа (обновляет и активный пресет, если он выбран, чтобы запомнить пользовательскую цену)
+        els.tariffInput.value = state.pricePerKwh;
+        els.tariffInput.addEventListener('input', (e) => {
+            const val = parseFloat(e.target.value);
+            if (!isNaN(val) && val >= 0) {
+                state.pricePerKwh = val;
+                if (state.activeTariffId && state.tariffs[state.activeTariffId] !== undefined) {
+                    state.tariffs[state.activeTariffId] = val;
+                }
+                recalculateAndRender();
+            }
+        });
+
+        // Мощность станции: чипсы и ручной ввод
+        els.powerInput.value = state.stationPower;
+        els.powerInput.addEventListener('input', (e) => {
+            const val = parseFloat(e.target.value);
+            if (!isNaN(val) && val > 0) {
+                state.stationPower = val;
+                recalculateAndRender();
+            }
+        });
+
+        els.powerChips.forEach(chip => {
+            chip.addEventListener('click', () => {
+                const p = Number(chip.dataset.power);
+                state.stationPower = p;
+                els.powerInput.value = p;
+                recalculateAndRender();
+            });
+        });
+
+        // Сохранение записи в историю
+        els.saveHistoryBtn.addEventListener('click', () => {
+            const deltaPct = state.targetPct - state.currentPct;
+            if (deltaPct <= 0) {
+                showToast('Укажите целевой заряд выше текущего');
+                return;
+            }
+
+            const netKwh = (deltaPct / 100) * state.capacity;
+            const grossKwh = netKwh / (state.efficiency / 100);
+            const cost = grossKwh * state.pricePerKwh;
+
+            const now = new Date();
+            const dateStr = now.toLocaleDateString('ru-RU', { day: '2-digit', month: 'short' }) + 
+                            ', ' + now.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+
+            const record = {
+                id: Date.now(),
+                date: dateStr,
+                from: state.currentPct,
+                to: state.targetPct,
+                kwh: grossKwh,
+                tariff: state.pricePerKwh,
+                cost: cost
+            };
+
+            state.history.unshift(record);
+            saveState();
+            renderHistory();
+            showToast('Зарядка сохранена в историю');
+        });
+
+        // Удаление одной записи из истории (делегирование)
+        els.historyList.addEventListener('click', (e) => {
+            const btn = e.target.closest('.delete-history-btn');
+            if (!btn) return;
+            const id = Number(btn.dataset.deleteId);
+            state.history = state.history.filter(item => item.id !== id);
+            saveState();
+            renderHistory();
+            showToast('Запись удалена');
+        });
+
+        // Очистка всей истории (двойное нажатие для защиты от случайного тапа без confirm())
+        let confirmClearTimeout = null;
+        els.clearHistoryBtn.addEventListener('click', () => {
+            if (els.clearHistoryBtn.dataset.confirm === 'true') {
+                state.history = [];
+                saveState();
+                renderHistory();
+                els.clearHistoryBtn.dataset.confirm = 'false';
+                els.clearHistoryBtn.textContent = 'Очистить';
+                showToast('История очищена');
+            } else {
+                els.clearHistoryBtn.dataset.confirm = 'true';
+                els.clearHistoryBtn.textContent = 'Точно удалить?';
+                clearTimeout(confirmClearTimeout);
+                confirmClearTimeout = setTimeout(() => {
+                    els.clearHistoryBtn.dataset.confirm = 'false';
+                    els.clearHistoryBtn.textContent = 'Очистить';
+                }, 3000);
+            }
+        });
+
+        // Инициализация при загрузке
+        recalculateAndRender();
+        renderHistory();
+    </script>
+</body>
+</html>
